@@ -38,6 +38,17 @@ namespace BibliotecaApp
         private const string ItemAgregarNueva = "+ Agregar nueva";
         private const string ItemEliminarUbicacion = "- Eliminar ubicación";
 
+        private const string FiltroAuditoriaTodos = "Todos";
+        private const string FiltroAuditoriaPresentes = "Presentes (✓)";
+        private const string FiltroAuditoriaFaltantes = "Faltantes (✗)";
+        private const string FiltroAuditoriaPendientes = "Pendientes (—)";
+
+        private ComboBox? _cmbFiltroAuditoria;
+        private FlowLayoutPanel? _panContadoresAuditoria;
+        private Label? _lblContPresentes;
+        private Label? _lblContFaltantes;
+        private Label? _lblContPendientes;
+
         public UcInventario()
         {
             InitializeComponent();
@@ -102,6 +113,64 @@ namespace BibliotecaApp
             _ctxMenuAuditoria.Items.Add(itemReiniciar);
 
             _btnAuditoria.ContextMenuStrip = _ctxMenuAuditoria;
+
+            // ComboBox de filtro por estado de auditoría (visible solo en Modo Auditoría)
+            _cmbFiltroAuditoria = new ComboBox
+            {
+                Name = "cmbFiltroAuditoria",
+                Location = new Point(_btnAuditoria!.Right + 10, 53),
+                Width = 150,
+                DropDownWidth = 220,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Visible = false
+            };
+            EstiloUI.EstilizarEntrada(_cmbFiltroAuditoria);
+            _cmbFiltroAuditoria.Items.Add(FiltroAuditoriaTodos);
+            _cmbFiltroAuditoria.Items.Add(FiltroAuditoriaPresentes);
+            _cmbFiltroAuditoria.Items.Add(FiltroAuditoriaFaltantes);
+            _cmbFiltroAuditoria.Items.Add(FiltroAuditoriaPendientes);
+            _cmbFiltroAuditoria.SelectedIndex = 0;
+            _cmbFiltroAuditoria.SelectedIndexChanged += CmbFiltroAuditoria_SelectedIndexChanged;
+            panelBusqueda.Controls.Add(_cmbFiltroAuditoria);
+
+            // Contenedor horizontal de contadores de auditoría (sin superposición)
+            _panContadoresAuditoria = new FlowLayoutPanel
+            {
+                Name = "panContadoresAuditoria",
+                Location = new Point(_cmbFiltroAuditoria.Right + 10, 48),
+                AutoSize = true,
+                WrapContents = false,
+                FlowDirection = FlowDirection.LeftToRight,
+                Visible = false
+            };
+
+            _lblContPendientes = new Label
+            {
+                Name = "lblContPendientes",
+                AutoSize = true,
+                Font = EstiloUI.FuenteNormal,
+                ForeColor = Color.Gray
+            };
+            _lblContPresentes = new Label
+            {
+                Name = "lblContPresentes",
+                AutoSize = true,
+                Font = EstiloUI.FuenteNormal,
+                ForeColor = Color.Green
+            };
+            _lblContFaltantes = new Label
+            {
+                Name = "lblContFaltantes",
+                AutoSize = true,
+                Font = EstiloUI.FuenteNormal,
+                ForeColor = Color.Red
+            };
+
+            _panContadoresAuditoria.Controls.Add(_lblContPendientes);
+            _panContadoresAuditoria.Controls.Add(_lblContPresentes);
+            _panContadoresAuditoria.Controls.Add(_lblContFaltantes);
+
+            panelBusqueda.Controls.Add(_panContadoresAuditoria);
 
             txtBuscar.PlaceholderText = "Búsqueda de libros...";
 
@@ -319,7 +388,7 @@ namespace BibliotecaApp
         {
             _vistaFiltrada.Sort = OrdenPorUbicacion;
 
-            var condiciones = new List<string>();
+            var condicionesBase = new List<string>();
 
             if (texto.Length > 0)
             {
@@ -331,7 +400,7 @@ namespace BibliotecaApp
                     .Replace("%", "[%]")
                     .Replace("'", "''");
 
-                condiciones.Add($"([{ColBusqueda}] LIKE '%{termino}%' OR [Ubicación] LIKE '%{termino}%')");
+                condicionesBase.Add($"([{ColBusqueda}] LIKE '%{termino}%' OR [Ubicación] LIKE '%{termino}%')");
             }
 
             string moduloSeleccionado = _cmbFiltroUbicacion?.SelectedItem?.ToString() ?? string.Empty;
@@ -343,14 +412,56 @@ namespace BibliotecaApp
                     .Replace("*", "[*]")
                     .Replace("%", "[%]")
                     .Replace("'", "''");
-                condiciones.Add($"[Ubicación] LIKE '{prefijo}%'");
+                condicionesBase.Add($"[Ubicación] LIKE '{prefijo}%'");
             }
 
-            _vistaFiltrada.RowFilter = condiciones.Count > 0
-                ? string.Join(" AND ", condiciones)
+            // 1. Filtro base (búsqueda + ubicación): se usa para los contadores.
+            _vistaFiltrada.RowFilter = condicionesBase.Count > 0
+                ? string.Join(" AND ", condicionesBase)
                 : string.Empty;
 
+            // 2. Contadores sobre el filtro base (independientes del filtro de auditoría).
+            int presentes = 0, faltantes = 0, pendientes = 0;
+            foreach (DataRowView rv in _vistaFiltrada)
+            {
+                object? v = rv.Row["AuditoriaEstado"];
+                if (v == null || v == DBNull.Value)
+                    pendientes++;
+                else
+                {
+                    int val = Convert.ToInt32(v);
+                    if (val == 1) presentes++;
+                    else if (val == 0) faltantes++;
+                }
+            }
+            ActualizarContadores(presentes, faltantes, pendientes);
+
+            // 3. Condición de auditoría solo para la vista del grid (no afecta contadores).
+            string? filtroAud = _cmbFiltroAuditoria?.SelectedItem?.ToString();
+            if (filtroAud != null && filtroAud != FiltroAuditoriaTodos)
+            {
+                string condAud = filtroAud switch
+                {
+                    FiltroAuditoriaPresentes => "AuditoriaEstado = 1",
+                    FiltroAuditoriaFaltantes => "AuditoriaEstado = 0",
+                    FiltroAuditoriaPendientes => "AuditoriaEstado IS NULL",
+                    _ => string.Empty
+                };
+                if (condAud.Length > 0)
+                {
+                    var todas = new List<string>(condicionesBase) { condAud };
+                    _vistaFiltrada.RowFilter = string.Join(" AND ", todas);
+                }
+            }
+
             lblContador.Text = $"{_vistaFiltrada.Count:N0} libro(s)";
+        }
+
+        private void ActualizarContadores(int presentes, int faltantes, int pendientes)
+        {
+            _lblContPresentes!.Text = $"✓ {presentes:N0}";
+            _lblContFaltantes!.Text = $"✗ {faltantes:N0}";
+            _lblContPendientes!.Text = $"Pend: {pendientes:N0}";
         }
 
         private int CrearFiltroUbicacion()
@@ -746,6 +857,12 @@ namespace BibliotecaApp
             AplicarFiltro(txtBuscar.Text.Trim());
         }
 
+        private void CmbFiltroAuditoria_SelectedIndexChanged(object? sender, EventArgs e)
+        {
+            if (!_modoAuditoriaActivo) return;
+            AplicarFiltro(txtBuscar.Text.Trim());
+        }
+
         private string? PedirUbicacion(string mensaje)
         {
             using var modal = new Form
@@ -901,7 +1018,22 @@ namespace BibliotecaApp
 
         private void dgvInventario_CellDoubleClick(object? sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex < 0) return;
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            if (e.RowIndex >= dgvInventario.Rows.Count) return;
+
+            // Cuando el Modo Auditoría está activo (columna visible), se bloquea el envío a Préstamos Externos.
+            // Solo se permite rotar el estado de auditoría si el doble clic cae en la columna Auditoría.
+            if (dgvInventario.Columns.Contains("AuditoriaEstado")
+                && dgvInventario.Columns["AuditoriaEstado"]!.Visible)
+            {
+                if (dgvInventario.Columns[e.ColumnIndex].Name == "AuditoriaEstado")
+                {
+                    var filaAuditoria = dgvInventario.Rows[e.RowIndex];
+                    if (filaAuditoria.IsNewRow) return;
+                    AplicarRotacionAuditoria(filaAuditoria, e.ColumnIndex, e.RowIndex);
+                }
+                return;
+            }
 
             var fila = dgvInventario.Rows[e.RowIndex];
 
@@ -1196,9 +1328,17 @@ namespace BibliotecaApp
         private void dgvInventario_CellClick(object? sender, DataGridViewCellEventArgs e)
         {
             if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            if (e.RowIndex >= dgvInventario.Rows.Count) return;
             if (dgvInventario.Columns[e.ColumnIndex].Name != "AuditoriaEstado") return;
 
             var fila = dgvInventario.Rows[e.RowIndex];
+            if (fila.IsNewRow) return;
+
+            AplicarRotacionAuditoria(fila, e.ColumnIndex, e.RowIndex);
+        }
+
+        private void AplicarRotacionAuditoria(DataGridViewRow fila, int columnIndex, int rowIndex)
+        {
             string codigo = fila.Cells["Código"].Value?.ToString() ?? "";
             if (codigo.Length == 0) return;
 
@@ -1234,7 +1374,24 @@ namespace BibliotecaApp
             // Reflejar el cambio en el DataTable sin recargar toda la grilla (preserva scroll y filtros)
             var dataRowView = (DataRowView)fila.DataBoundItem!;
             dataRowView.Row["AuditoriaEstado"] = (object)nuevoEstado ?? DBNull.Value;
-            dgvInventario.InvalidateCell(e.ColumnIndex, e.RowIndex);
+
+            // Si el filtro de auditoría está activo, cambiar el estado puede sacar la fila
+            // de la vista (ej. de "Presentes" a "Faltantes"). Entonces rowIndex ya no es
+            // válido y InvalidateCell lanzaría ArgumentOutOfRangeException.
+            if (rowIndex >= 0 && rowIndex < dgvInventario.Rows.Count
+                && columnIndex >= 0 && columnIndex < dgvInventario.Columns.Count)
+            {
+                dgvInventario.InvalidateCell(columnIndex, rowIndex);
+            }
+            else
+            {
+                // La fila dejó de ser visible por el filtro activo: repintar la grilla
+                // para reflejar el nuevo estado del filtrado.
+                dgvInventario.Invalidate();
+            }
+
+            // Refrescar contadores en vivo tras el cambio de estado
+            AplicarFiltro(txtBuscar.Text.Trim());
         }
 
         private void AlternarModoAuditoria()
@@ -1247,7 +1404,18 @@ namespace BibliotecaApp
                 _modoAuditoriaActivo = _columnaAuditoriaVisible;
             }
 
+            // Mostrar u ocultar controles contextuales de auditoría
+            bool mostrar = _modoAuditoriaActivo;
+            _cmbFiltroAuditoria!.Visible = mostrar;
+            _panContadoresAuditoria!.Visible = mostrar;
+
+            if (!mostrar)
+            {
+                _cmbFiltroAuditoria.SelectedIndex = 0; // restablecer a "Todos"
+            }
+
             SincronizarTextoMenuAuditoria();
+            AplicarFiltro(txtBuscar.Text.Trim()); // refrescar contadores y grid
 
             if (_btnAuditoria != null)
                 _btnAuditoria.Text = _modoAuditoriaActivo ? "Auditoría ▾ (Activa)" : "Auditoría ▾";
