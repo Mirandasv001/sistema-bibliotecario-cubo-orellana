@@ -27,6 +27,12 @@ namespace BibliotecaApp
         private Button? btnEliminarLibro;
         private Button? btnEditarLibro;
 
+        private Button? _btnAuditoria;
+        private ContextMenuStrip? _ctxMenuAuditoria;
+        private ToolStripMenuItem? _itemActivarAuditoria;
+        private bool _modoAuditoriaActivo;
+        private bool _columnaAuditoriaVisible;
+
         private const string FiltroTodasUbicaciones = "Todas las ubicaciones";
 
         private const string ItemAgregarNueva = "+ Agregar nueva";
@@ -47,6 +53,9 @@ namespace BibliotecaApp
             // Suscribir evento de formato condicional para la columna Disponibilidad
             dgvInventario.CellFormatting += dgvInventario_CellFormatting;
 
+            // Suscribir evento de clic para la columna Auditoría
+            dgvInventario.CellClick += dgvInventario_CellClick;
+
             _vistaFiltrada = new DataView(_datosInventario);
 
             lblBuscar = new Label
@@ -61,6 +70,38 @@ namespace BibliotecaApp
             panelBusqueda.Controls.Add(lblBuscar);
 
             int colControles = CrearFiltroUbicacion();
+
+            // Botón desplegable de Auditoría (visible para ambos roles)
+            _btnAuditoria = new Button
+            {
+                Name = "btnAuditoria",
+                Text = "Auditoría ▾",
+                FlatStyle = FlatStyle.Flat,
+                Size = new Size(110, 27),
+                Location = new Point(_cmbFiltroUbicacion!.Right + 10, 53),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left,
+                Cursor = Cursors.Hand
+            };
+            _btnAuditoria.FlatAppearance.BorderSize = 1;
+            _btnAuditoria.FlatAppearance.BorderColor = EstiloUI.Acento;
+            _btnAuditoria.ForeColor = EstiloUI.Acento;
+            _btnAuditoria.Click += BtnAuditoria_Click;
+            panelBusqueda.Controls.Add(_btnAuditoria);
+
+            // Menú desplegable de Auditoría
+            _ctxMenuAuditoria = new ContextMenuStrip();
+            _ctxMenuAuditoria.Opening += (_, _) => SincronizarTextoMenuAuditoria();
+
+            _itemActivarAuditoria = new ToolStripMenuItem("Activar Modo Auditoría");
+            _itemActivarAuditoria.Click += (_, _) => AlternarModoAuditoria();
+            _ctxMenuAuditoria.Items.Add(_itemActivarAuditoria);
+
+            var itemReiniciar = new ToolStripMenuItem("Reiniciar Auditoría");
+            itemReiniciar.Visible = SesionGlobal.EsAdmin;
+            itemReiniciar.Click += (_, _) => ReiniciarAuditoria();
+            _ctxMenuAuditoria.Items.Add(itemReiniciar);
+
+            _btnAuditoria.ContextMenuStrip = _ctxMenuAuditoria;
 
             txtBuscar.PlaceholderText = "Búsqueda de libros...";
 
@@ -228,7 +269,8 @@ namespace BibliotecaApp
                            Editorial,
                            Estado,
                            Ubicacion AS Ubicación,
-                           Disponibilidad
+                           Disponibilidad,
+                           AuditoriaEstado AS AuditoriaEstado
                     FROM Libros
                     ORDER BY Ubicacion ASC, Codigo ASC;";
 
@@ -257,6 +299,7 @@ namespace BibliotecaApp
                 dgvInventario.DataSource = _vistaFiltrada;
                 OcultarColumnaBusqueda();
                 AjustarColumnas();
+                ConfigurarColumnaAuditoria();
                 lblContador.Text = $"{_vistaFiltrada.Count:N0} libro(s)";
 
                 CargarUbicacionesEnFiltro();
@@ -845,6 +888,17 @@ namespace BibliotecaApp
                 dgvInventario.Columns["Título"]!.FillWeight = 55;
         }
 
+        private void ConfigurarColumnaAuditoria()
+        {
+            if (dgvInventario.Columns.Contains("AuditoriaEstado"))
+            {
+                var col = dgvInventario.Columns["AuditoriaEstado"]!;
+                col.HeaderText = "Auditoría";
+                col.Visible = _columnaAuditoriaVisible;
+                col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            }
+        }
+
         private void dgvInventario_CellDoubleClick(object? sender, DataGridViewCellEventArgs e)
         {
             if (e.RowIndex < 0) return;
@@ -871,20 +925,47 @@ namespace BibliotecaApp
         private void dgvInventario_CellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
         {
             if (e.ColumnIndex < 0 || e.ColumnIndex >= dgvInventario.Columns.Count) return;
-            if (dgvInventario.Columns[e.ColumnIndex].Name != "Disponibilidad") return;
-            if (e.Value == null) return;
 
-            string valor = e.Value.ToString();
-            if (string.Equals(valor, "Prestado", StringComparison.OrdinalIgnoreCase))
+            string colName = dgvInventario.Columns[e.ColumnIndex].Name;
+
+            if (colName == "Disponibilidad")
             {
-                e.CellStyle.BackColor = Color.LightPink;
-                e.CellStyle.ForeColor = Color.DarkRed;
+                if (e.Value == null) return;
+                string valor = e.Value.ToString();
+                if (string.Equals(valor, "Prestado", StringComparison.OrdinalIgnoreCase))
+                {
+                    e.CellStyle.BackColor = Color.LightPink;
+                    e.CellStyle.ForeColor = Color.DarkRed;
+                }
+                else if (string.Equals(valor, "En Sala", StringComparison.OrdinalIgnoreCase))
+                {
+                    e.CellStyle.BackColor = Color.FromArgb(255, 250, 205);
+                    e.CellStyle.ForeColor = Color.FromArgb(45, 45, 45);
+                }
             }
-            else if (string.Equals(valor, "En Sala", StringComparison.OrdinalIgnoreCase))
+            else if (colName == "AuditoriaEstado")
             {
-                // Amarillo suave LemonChiffon con texto casi negro: contraste sin agredir la vista
-                e.CellStyle.BackColor = Color.FromArgb(255, 250, 205);
-                e.CellStyle.ForeColor = Color.FromArgb(45, 45, 45);
+                e.CellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+
+                if (e.Value == null || e.Value == DBNull.Value)
+                {
+                    e.Value = "—";
+                    e.CellStyle.ForeColor = Color.Gray;
+                }
+                else
+                {
+                    int v = Convert.ToInt32(e.Value);
+                    if (v == 1)
+                    {
+                        e.Value = "✓";
+                        e.CellStyle.ForeColor = Color.Green;
+                    }
+                    else if (v == 0)
+                    {
+                        e.Value = "✗";
+                        e.CellStyle.ForeColor = Color.Red;
+                    }
+                }
             }
         }
 
@@ -1104,6 +1185,119 @@ namespace BibliotecaApp
                 MessageBox.Show($"Error al importar el CSV:\n{ex.Message}",
                     "Biblioteca CUBO", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        private void BtnAuditoria_Click(object? sender, EventArgs e)
+        {
+            if (_btnAuditoria != null && _ctxMenuAuditoria != null)
+                _ctxMenuAuditoria.Show(_btnAuditoria, 0, _btnAuditoria.Height);
+        }
+
+        private void dgvInventario_CellClick(object? sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            if (dgvInventario.Columns[e.ColumnIndex].Name != "AuditoriaEstado") return;
+
+            var fila = dgvInventario.Rows[e.RowIndex];
+            string codigo = fila.Cells["Código"].Value?.ToString() ?? "";
+            if (codigo.Length == 0) return;
+
+            object? valorActual = fila.Cells["AuditoriaEstado"].Value;
+            int? estadoActual = (valorActual == null || valorActual == DBNull.Value)
+                ? null
+                : (int?)Convert.ToInt32(valorActual);
+
+            int? nuevoEstado = estadoActual switch
+            {
+                null => 1,
+                1 => 0,
+                0 => null,
+                _ => 1
+            };
+
+            try
+            {
+                using var conexion = ConexionDB.ObtenerConexion();
+                using var cmd = conexion.CreateCommand();
+                cmd.CommandText = "UPDATE Libros SET AuditoriaEstado = @estado WHERE Codigo = @codigo;";
+                cmd.Parameters.AddWithValue("@estado", (object)nuevoEstado ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("@codigo", codigo);
+                cmd.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al guardar la auditoría: " + ex.Message,
+                    "Biblioteca CUBO", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            // Reflejar el cambio en el DataTable sin recargar toda la grilla (preserva scroll y filtros)
+            var dataRowView = (DataRowView)fila.DataBoundItem!;
+            dataRowView.Row["AuditoriaEstado"] = (object)nuevoEstado ?? DBNull.Value;
+            dgvInventario.InvalidateCell(e.ColumnIndex, e.RowIndex);
+        }
+
+        private void AlternarModoAuditoria()
+        {
+            if (dgvInventario.Columns.Contains("AuditoriaEstado"))
+            {
+                var col = dgvInventario.Columns["AuditoriaEstado"]!;
+                _columnaAuditoriaVisible = !col.Visible;
+                col.Visible = _columnaAuditoriaVisible;
+                _modoAuditoriaActivo = _columnaAuditoriaVisible;
+            }
+
+            SincronizarTextoMenuAuditoria();
+
+            if (_btnAuditoria != null)
+                _btnAuditoria.Text = _modoAuditoriaActivo ? "Auditoría ▾ (Activa)" : "Auditoría ▾";
+        }
+
+        private void SincronizarTextoMenuAuditoria()
+        {
+            bool visible = dgvInventario.Columns.Contains("AuditoriaEstado")
+                && dgvInventario.Columns["AuditoriaEstado"]!.Visible;
+
+            _modoAuditoriaActivo = visible;
+            _columnaAuditoriaVisible = visible;
+
+            if (_itemActivarAuditoria != null)
+                _itemActivarAuditoria.Text = visible ? "Ocultar Modo Auditoría" : "Activar Modo Auditoría";
+        }
+
+        private void ReiniciarAuditoria()
+        {
+            if (!SesionGlobal.EsAdmin)
+            {
+                MessageBox.Show("Solo el rol Administrador puede reiniciar la auditoría.",
+                    "Biblioteca CUBO", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            var resultado = MessageBox.Show(
+                "¿Está seguro de que desea REINICIAR la auditoría de todo el inventario?\n\nTodos los estados de auditoría se volverán a marcar como Pendiente (—).",
+                "Confirmar reinicio de auditoría",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+
+            if (resultado != DialogResult.Yes) return;
+
+            try
+            {
+                using var conexion = ConexionDB.ObtenerConexion();
+                using var cmd = conexion.CreateCommand();
+                cmd.CommandText = "UPDATE Libros SET AuditoriaEstado = NULL;";
+                cmd.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al reiniciar la auditoría: " + ex.Message,
+                    "Biblioteca CUBO", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            CargarInventario();
+            MessageBox.Show("Auditoría reiniciada correctamente.",
+                "Biblioteca CUBO", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void panelEncabezado_Paint(object sender, PaintEventArgs e)

@@ -97,12 +97,21 @@ namespace BibliotecaApp
                     columnas.Add(lector.GetString(1));
             }
 
-            if (columnas.Contains("Disponibilidad")) return;
+            if (!columnas.Contains("Disponibilidad"))
+            {
+                using var agregar = conexion.CreateCommand();
+                agregar.CommandText =
+                    "ALTER TABLE Libros ADD COLUMN Disponibilidad TEXT DEFAULT 'Disponible';";
+                agregar.ExecuteNonQuery();
+            }
 
-            using var agregar = conexion.CreateCommand();
-            agregar.CommandText =
-                "ALTER TABLE Libros ADD COLUMN Disponibilidad TEXT DEFAULT 'Disponible';";
-            agregar.ExecuteNonQuery();
+            if (!columnas.Contains("AuditoriaEstado"))
+            {
+                using var agregarAuditoria = conexion.CreateCommand();
+                agregarAuditoria.CommandText =
+                    "ALTER TABLE Libros ADD COLUMN AuditoriaEstado INTEGER NULL DEFAULT NULL;";
+                agregarAuditoria.ExecuteNonQuery();
+            }
         }
 
         private static void SeedUsuarios(SqliteConnection conexion)
@@ -407,7 +416,8 @@ namespace BibliotecaApp
                     Editorial      TEXT,
                     Estado         TEXT,
                     Ubicacion      TEXT,
-                    Disponibilidad TEXT DEFAULT 'Disponible'
+                    Disponibilidad TEXT DEFAULT 'Disponible',
+                    AuditoriaEstado INTEGER NULL DEFAULT NULL
                 );";
 
             const string sqlSala = @"
