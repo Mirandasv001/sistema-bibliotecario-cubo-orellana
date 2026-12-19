@@ -1507,7 +1507,7 @@ namespace BibliotecaApp
                 Filter = "Archivo de Excel (*.xlsx)|*.xlsx",
                 DefaultExt = "xlsx",
                 Title = "Guardar respaldo de inventario",
-                FileName = $"Inventario_CUBO_{DateTime.Now:yyyy-MM-dd}.xlsx"
+                FileName = ConstruirNombreArchivoExportacion()
             };
 
             if (sfd.ShowDialog(this) != DialogResult.OK)
@@ -1538,20 +1538,29 @@ namespace BibliotecaApp
                 string fechaExportacion = DateTime.Now.ToString("dd/MM/yyyy HH:mm");
                 string ubicacion = _cmbFiltroUbicacion?.SelectedItem?.ToString() ?? string.Empty;
                 string filtroAud = _cmbFiltroAuditoria?.SelectedItem?.ToString() ?? FiltroAuditoriaTodos;
-                string txtUbicacion = ubicacion.Length > 0 && ubicacion != FiltroTodasUbicaciones ? $"Ubicación: {ubicacion}; " : "";
-                string txtAud = filtroAud != FiltroAuditoriaTodos ? $"Auditoría: {filtroAud}; " : "";
+
+                var partesMeta = new List<string>
+                {
+                    $"Exportado: {fechaExportacion}",
+                    $"Registros: {filasVisibles}"
+                };
+
+                if (ubicacion.Length > 0 && ubicacion != FiltroTodasUbicaciones)
+                    partesMeta.Add($"Ubicación: {ubicacion}");
+
+                if (filtroAud != FiltroAuditoriaTodos)
+                    partesMeta.Add($"Auditoría: {filtroAud}");
+
                 hoja.Range(2, 1, 2, numCols).Merge();
-                hoja.Cell(2, 1).Value = $"Exportado: {fechaExportacion}   |   Registros: {filasVisibles}   |   {txtUbicacion}{txtAud}";
+                hoja.Cell(2, 1).Value = string.Join(" | ", partesMeta);
                 hoja.Range(2, 1, 2, numCols).Style.Font.FontSize = 9;
                 hoja.Range(2, 1, 2, numCols).Style.Font.FontColor = XLColor.FromHtml("#5F6368");
                 hoja.Range(2, 1, 2, numCols).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
                 hoja.Range(2, 1, 2, numCols).Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+                hoja.Row(2).Height = 20;
 
-                // --- Fila 3: Separadora vacía ---
-                hoja.Row(3).Height = 4;
-
-                // --- Fila 4: Encabezados de tabla ---
-                int filaEncabezado = 4;
+                // --- Fila 3: Encabezados de tabla ---
+                int filaEncabezado = 3;
                 XLColor colorFondoEncabezado = XLColor.FromHtml("#1B2A41");
                 XLColor colorBorde = XLColor.FromHtml("#D9D9D9");
                 for (int i = 0; i < numCols; i++)
@@ -1581,9 +1590,9 @@ namespace BibliotecaApp
                     ["Auditoría"] = 14
                 };
 
-                // --- Datos desde fila 5 ---
+                // --- Datos desde fila 4 ---
                 XLColor colorZebra = XLColor.FromHtml("#F7F9FC");
-                int filaExcel = 5;
+                int filaExcel = 4;
                 foreach (DataGridViewRow fila in dgvInventario.Rows)
                 {
                     if (!fila.Visible) continue;
@@ -1647,7 +1656,7 @@ namespace BibliotecaApp
                         else
                         {
                             // Cebra en filas pares de datos (relativa a la primera fila de datos)
-                            if (((filaExcel - 5) % 2) == 1)
+                            if (((filaExcel - 4) % 2) == 1)
                                 celda.Style.Fill.BackgroundColor = colorZebra;
                         }
                     }
@@ -1696,6 +1705,33 @@ namespace BibliotecaApp
         private void panelEncabezado_Paint(object sender, PaintEventArgs e)
         {
 
+        }
+
+        private string ConstruirNombreArchivoExportacion()
+        {
+            var partes = new List<string> { "Inventario" };
+
+            string ubicacion = _cmbFiltroUbicacion?.SelectedItem?.ToString() ?? string.Empty;
+            if (ubicacion.Length > 0 && ubicacion != FiltroTodasUbicaciones)
+                partes.Add(ubicacion);
+
+            string filtroAud = _cmbFiltroAuditoria?.SelectedItem?.ToString() ?? FiltroAuditoriaTodos;
+            if (filtroAud != FiltroAuditoriaTodos)
+                partes.Add(filtroAud);
+
+            partes.Add(DateTime.Now.ToString("yyyy-MM-dd"));
+
+            string nombreSinExtension = string.Join("_", partes);
+
+            // Sanitizar caracteres inválidos de Windows y evitar dobles guiones bajos.
+            foreach (char invalido in Path.GetInvalidFileNameChars())
+                nombreSinExtension = nombreSinExtension.Replace(invalido, '_');
+
+            nombreSinExtension = nombreSinExtension.Replace(' ', '_');
+            while (nombreSinExtension.Contains("__"))
+                nombreSinExtension = nombreSinExtension.Replace("__", "_");
+
+            return $"{nombreSinExtension}.xlsx";
         }
     }
 }
