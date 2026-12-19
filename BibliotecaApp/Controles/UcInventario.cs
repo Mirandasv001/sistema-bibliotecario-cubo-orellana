@@ -3,7 +3,9 @@ using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using System.Linq;
 using System.Windows.Forms;
+using ClosedXML.Excel;
 using Microsoft.Data.Sqlite;
 
 namespace BibliotecaApp
@@ -26,6 +28,7 @@ namespace BibliotecaApp
 
         private Button? btnEliminarLibro;
         private Button? btnEditarLibro;
+        private Button? _btnExportarExcel;
 
         private Button? _btnAuditoria;
         private ContextMenuStrip? _ctxMenuAuditoria;
@@ -272,6 +275,22 @@ namespace BibliotecaApp
             btnEditarLibro.Click += btnEditarLibro_Click;
             panelEncabezado.Controls.Add(btnEditarLibro);
 
+            _btnExportarExcel = new Button
+            {
+                Name = "btnExportarExcel",
+                Text = "Exportar Excel",
+                FlatStyle = FlatStyle.Flat,
+                Size = _btnVaciarInventario.Size,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left,
+                Cursor = Cursors.Hand,
+                Visible = false // Oculto por defecto, solo visible para Admins
+            };
+            _btnExportarExcel.FlatAppearance.BorderSize = 0;
+            _btnExportarExcel.BackColor = Color.FromArgb(0x2E, 0x7D, 0x32); // verde sobrio
+            _btnExportarExcel.ForeColor = Color.White;
+            _btnExportarExcel.Click += BtnExportarExcel_Click;
+            panelEncabezado.Controls.Add(_btnExportarExcel);
+
             this.Load += (s, e) =>
             {
                 int margenIzquierdo = 25; // Separación respecto al título
@@ -294,11 +313,15 @@ namespace BibliotecaApp
                 btnEditarLibro!.Top = _btnVaciarInventario.Top;
                 btnEditarLibro.Left = btnEliminarLibro.Right + 15;
 
+                _btnExportarExcel!.Top = _btnVaciarInventario.Top;
+                _btnExportarExcel.Left = btnEditarLibro.Right + 15;
+
                 _btnImportarCSV.BringToFront();
                 _btnVaciarInventario.BringToFront();
                 btnAgregarLibro.BringToFront();
                 btnEliminarLibro.BringToFront();
                 btnEditarLibro.BringToFront();
+                _btnExportarExcel.BringToFront();
 
                 // Visibilidad por rol: solo Administradores
                 bool esAdmin = SesionGlobal.EsAdmin;
@@ -307,6 +330,7 @@ namespace BibliotecaApp
                 btnAgregarLibro.Visible = esAdmin;
                 btnEliminarLibro.Visible = esAdmin;
                 btnEditarLibro.Visible = esAdmin;
+                _btnExportarExcel.Visible = esAdmin;
             };
         }
 
@@ -1466,6 +1490,207 @@ namespace BibliotecaApp
             CargarInventario();
             MessageBox.Show("Auditoría reiniciada correctamente.",
                 "Biblioteca CUBO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private void BtnExportarExcel_Click(object? sender, EventArgs e)
+        {
+            int filasVisibles = dgvInventario.Rows.Cast<DataGridViewRow>().Count(r => r.Visible);
+            if (filasVisibles == 0)
+            {
+                MessageBox.Show("No hay libros visibles para exportar con los filtros actuales.",
+                    "Biblioteca CUBO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using var sfd = new SaveFileDialog
+            {
+                Filter = "Archivo de Excel (*.xlsx)|*.xlsx",
+                DefaultExt = "xlsx",
+                Title = "Guardar respaldo de inventario",
+                FileName = $"Inventario_CUBO_{DateTime.Now:yyyy-MM-dd}.xlsx"
+            };
+
+            if (sfd.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            try
+            {
+                using var libro = new XLWorkbook();
+                var hoja = libro.Worksheets.Add("Inventario");
+
+                var columnasVisibles = dgvInventario.Columns
+                    .Cast<DataGridViewColumn>()
+                    .Where(c => c.Visible)
+                    .ToList();
+
+                int numCols = columnasVisibles.Count;
+
+                // --- Fila 1: Título combinado ---
+                hoja.Range(1, 1, 1, numCols).Merge();
+                hoja.Cell(1, 1).Value = "Inventario General de Libros — Biblioteca CUBO";
+                hoja.Range(1, 1, 1, numCols).Style.Font.Bold = true;
+                hoja.Range(1, 1, 1, numCols).Style.Font.FontSize = 14;
+                hoja.Range(1, 1, 1, numCols).Style.Font.FontColor = XLColor.FromHtml("#1B2A41");
+                hoja.Range(1, 1, 1, numCols).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
+                hoja.Range(1, 1, 1, numCols).Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+
+                // --- Fila 2: Subtítulo con metadatos ---
+                string fechaExportacion = DateTime.Now.ToString("dd/MM/yyyy HH:mm");
+                string ubicacion = _cmbFiltroUbicacion?.SelectedItem?.ToString() ?? string.Empty;
+                string filtroAud = _cmbFiltroAuditoria?.SelectedItem?.ToString() ?? FiltroAuditoriaTodos;
+                string txtUbicacion = ubicacion.Length > 0 && ubicacion != FiltroTodasUbicaciones ? $"Ubicación: {ubicacion}; " : "";
+                string txtAud = filtroAud != FiltroAuditoriaTodos ? $"Auditoría: {filtroAud}; " : "";
+                hoja.Range(2, 1, 2, numCols).Merge();
+                hoja.Cell(2, 1).Value = $"Exportado: {fechaExportacion}   |   Registros: {filasVisibles}   |   {txtUbicacion}{txtAud}";
+                hoja.Range(2, 1, 2, numCols).Style.Font.FontSize = 9;
+                hoja.Range(2, 1, 2, numCols).Style.Font.FontColor = XLColor.FromHtml("#5F6368");
+                hoja.Range(2, 1, 2, numCols).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
+                hoja.Range(2, 1, 2, numCols).Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+
+                // --- Fila 3: Separadora vacía ---
+                hoja.Row(3).Height = 4;
+
+                // --- Fila 4: Encabezados de tabla ---
+                int filaEncabezado = 4;
+                XLColor colorFondoEncabezado = XLColor.FromHtml("#1B2A41");
+                XLColor colorBorde = XLColor.FromHtml("#D9D9D9");
+                for (int i = 0; i < numCols; i++)
+                {
+                    var celda = hoja.Cell(filaEncabezado, i + 1);
+                    celda.Value = columnasVisibles[i].HeaderText;
+                    celda.Style.Font.Bold = true;
+                    celda.Style.Font.FontColor = XLColor.White;
+                    celda.Style.Fill.BackgroundColor = colorFondoEncabezado;
+                    celda.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+                    celda.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                    celda.Style.Border.OutsideBorderColor = colorBorde;
+                    celda.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                    celda.Style.Border.InsideBorderColor = colorBorde;
+                }
+
+                // Anchos máximos por nombre de columna para evitar estiramiento excesivo
+                var anchosMaximos = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Código"] = 18,
+                    ["Título"] = 42,
+                    ["Autor"] = 30,
+                    ["Editorial"] = 30,
+                    ["Estado"] = 16,
+                    ["Ubicación"] = 14,
+                    ["Disponibilidad"] = 16,
+                    ["Auditoría"] = 14
+                };
+
+                // --- Datos desde fila 5 ---
+                XLColor colorZebra = XLColor.FromHtml("#F7F9FC");
+                int filaExcel = 5;
+                foreach (DataGridViewRow fila in dgvInventario.Rows)
+                {
+                    if (!fila.Visible) continue;
+                    for (int i = 0; i < numCols; i++)
+                    {
+                        var col = columnasVisibles[i];
+                        object? valor = fila.Cells[col.Name]?.Value;
+                        string texto;
+                        if (col.Name == "AuditoriaEstado")
+                        {
+                            texto = valor == null || valor == DBNull.Value
+                                ? "Pendiente"
+                                : Convert.ToInt32(valor) == 1 ? "Presente"
+                                : Convert.ToInt32(valor) == 0 ? "Faltante"
+                                : "Pendiente";
+                        }
+                        else
+                        {
+                            texto = valor?.ToString() ?? "";
+                        }
+
+                        var celda = hoja.Cell(filaExcel, i + 1);
+                        celda.Value = texto;
+                        celda.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+                        celda.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                        celda.Style.Border.OutsideBorderColor = colorBorde;
+                        celda.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                        celda.Style.Border.InsideBorderColor = colorBorde;
+
+                        // Alineación: centro para columnas cortas, izquierda para texto largo
+                        bool esColumnaCorta = col.Name is "Ubicación" or "Disponibilidad" or "Auditoría";
+                        celda.Style.Alignment.Horizontal = esColumnaCorta
+                            ? XLAlignmentHorizontalValues.Center
+                            : XLAlignmentHorizontalValues.Left;
+
+                        // Wrap text para columnas largas
+                        bool esColumnaLarga = col.Name is "Título" or "Autor" or "Editorial";
+                        if (esColumnaLarga)
+                            celda.Style.Alignment.WrapText = true;
+
+                        // Estilos por estado de auditoría (solo cuando la columna está visible)
+                        if (col.Name == "AuditoriaEstado")
+                        {
+                            if (texto == "Presente")
+                            {
+                                celda.Style.Fill.BackgroundColor = XLColor.FromHtml("#E6F4EA");
+                                celda.Style.Font.FontColor = XLColor.FromHtml("#137333");
+                                celda.Style.Font.Bold = true;
+                            }
+                            else if (texto == "Faltante")
+                            {
+                                celda.Style.Fill.BackgroundColor = XLColor.FromHtml("#FCE8E6");
+                                celda.Style.Font.FontColor = XLColor.FromHtml("#C5221F");
+                                celda.Style.Font.Bold = true;
+                            }
+                            else
+                            {
+                                celda.Style.Font.FontColor = XLColor.FromHtml("#5F6368");
+                            }
+                        }
+                        else
+                        {
+                            // Cebra en filas pares de datos (relativa a la primera fila de datos)
+                            if (((filaExcel - 5) % 2) == 1)
+                                celda.Style.Fill.BackgroundColor = colorZebra;
+                        }
+                    }
+                    filaExcel++;
+                }
+
+                int ultimaFilaDatos = filaExcel - 1;
+
+                // Ajuste de ancho controlado con tope máximo
+                for (int i = 0; i < numCols; i++)
+                {
+                    var colExcel = hoja.Column(i + 1);
+                    string nombreCol = columnasVisibles[i].HeaderText;
+                    double anchoBase = columnasVisibles[i].Width + 4;
+                    double maxW = anchosMaximos.TryGetValue(nombreCol, out double m) ? m : 30;
+                    colExcel.Width = Math.Min(Math.Max(anchoBase, 8), maxW);
+                }
+
+                // Autofiltro solo sobre el rango de la tabla (encabezados + datos)
+                if (filasVisibles > 0)
+                {
+                    hoja.Range(filaEncabezado, 1, ultimaFilaDatos, numCols).SetAutoFilter();
+                }
+
+                // Inmovilizar filas superiores a los encabezados (título, subtítulo, separador)
+                hoja.SheetView.FreezeRows(filaEncabezado);
+
+                // Configuración de página para impresión / guardar como PDF desde Excel
+                hoja.PageSetup.PageOrientation = XLPageOrientation.Landscape;
+                hoja.PageSetup.FitToPages(1, 0);
+                hoja.PageSetup.SetRowsToRepeatAtTop(filaEncabezado, filaEncabezado);
+
+                libro.SaveAs(sfd.FileName);
+
+                MessageBox.Show(
+                    $"Exportación completada.\n\nLibros exportados: {filasVisibles}\nArchivo: {sfd.FileName}",
+                    "Biblioteca CUBO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"No se pudo exportar a Excel:\n{ex.Message}",
+                    "Biblioteca CUBO", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void panelEncabezado_Paint(object sender, PaintEventArgs e)
